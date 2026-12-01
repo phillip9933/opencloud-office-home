@@ -14,6 +14,11 @@ to check peer versions.
 
 ## Audit history
 
+On 2026-12-01, the beta 7 lockfile updated the ESLint dependency
+[cross-spawn](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) to 7.1.0 and the
+[glob](https://github.com/advisories/GHSA-qxr8-q827-836c) dependency of js-beautify and
+vue3-gettext to 14.0.6. The npm audit reported zero advisories for the 564 locked entries.
+
 On 2026-11-18, a direct query to the npm Bulk Advisory API for 564 package and version pairs
 in the lockfile returned one advisory for picomatch 4.0.7. GitHub withdrew the
 [picomatch advisory](https://github.com/advisories/GHSA-fc5q-39xc-vjpf) on the same date.

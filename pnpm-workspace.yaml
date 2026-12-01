@@ -3,6 +3,7 @@ overrides:
   '@module-federation/dts-plugin>axios': 1.20.0
   '@module-federation/dts-plugin>ws': 8.21.0
   '@module-federation/dts-plugin>adm-zip': 0.6.1
-  'vue3-gettext>glob': 14.0.4
-  'js-beautify>glob': 14.0.4
+  'eslint>cross-spawn': 7.1.0
+  'vue3-gettext>glob': 14.0.6
+  'js-beautify>glob': 14.0.6
   minimatch: 11.0.5
