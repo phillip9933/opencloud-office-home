@@ -3,6 +3,13 @@
 Office Home is available as a beta. It runs as a static OpenCloud Web app using the host's files,
 permissions and configured editor. No additional backend or container is required.
 
+## Beta 6 verification
+
+The beta 6 ZIP passed an upgrade check on an existing OpenCloud 9.2.0 installation.
+The installed files matched the published ZIP. The upgrade preserved the app configuration.
+All four Office pages displayed files and templates. A new ODT opened in Collabora,
+and its saved text persisted after reopening the document from Recent.
+
 ## Beta 5 verification
 
 On 2026-11-20, the published beta 5 ZIP passed a clean installation check on OpenCloud 9.2.0.

@@ -2,7 +2,7 @@
 
 Find, create and open documents, spreadsheets, presentations and drawings inside OpenCloud.
 
-<a href="https://github.com/phillip9933/opencloud-office-home/releases/tag/v0.1.0-beta.6"><img src="docs/badges/github-releases.svg" alt="Download Office Home 0.1.0 beta 6 from GitHub Releases" height="40"></a>
+<a href="https://github.com/phillip9933/opencloud-office-home/releases"><img src="docs/badges/github-releases.svg" alt="Download Office Home beta releases from GitHub" height="40"></a>
 
 **Support:** [Buy me a coffee](https://buymeacoffee.com/phillip9933) · [GitHub Sponsors](https://github.com/sponsors/phillip9933)
 
@@ -27,8 +27,8 @@ The Docs page in the beta 5 preview, with sample files.
 
 ## Get started
 
-Download the ZIP and checksum from [the beta 6 release](https://github.com/phillip9933/opencloud-office-home/releases/tag/v0.1.0-beta.6).
-Install the ZIP on your OpenCloud server. Beta 5 was tested on OpenCloud 9.2.0.
+Download the ZIP and checksum from [GitHub Releases](https://github.com/phillip9933/opencloud-office-home/releases).
+Install the ZIP on your OpenCloud server. See the [tested versions](docs/compatibility.md) for host compatibility.
 See the [installation guide](docs/installation.md) to add it to OpenCloud and
 [configuration](docs/configuration.md) to set template folders and defaults.
 [Compatibility and known limitations](docs/compatibility.md) are documented separately.
