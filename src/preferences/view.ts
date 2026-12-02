@@ -119,7 +119,7 @@ function mergeChanges(current: ViewPreferences, before: ViewPreferences, after: 
 export function createViewPreferenceStore(
   scope: { instance: string; user: string },
   storage?: StoragePort,
-  locks: LockPort | undefined = globalThis.navigator?.locks
+  locks: LockPort | false | undefined = globalThis.navigator?.locks
 ) {
   if (!scope.instance || !scope.user) throw new Error('Authenticated preference scope required')
   const key = JSON.stringify(['office-view', 1, scope.instance, scope.user])

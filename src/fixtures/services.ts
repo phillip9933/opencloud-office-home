@@ -371,7 +371,9 @@ export function fixtureServices(
       options.preferenceStorage ?? {
         getItem: (key) => history.get(key) ?? null,
         setItem: (key, value) => void history.set(key, value)
-      }
+      },
+      // The preview uses tab-private session storage or an in-memory map.
+      false
     ),
     preview(ref) {
       // Like OpenCloud 9.0.0, only images have previews; office documents fall back to a card.

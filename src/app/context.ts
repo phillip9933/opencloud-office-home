@@ -21,11 +21,12 @@ export function createOfficeContext(services: OfficeServices) {
   const session = Math.random().toString(36).slice(2, 8)
   // View choices shared by the three apps, kept in the user's scoped browser store.
   const preferences = reactive(services.viewPreferences.load())
-  const stopPreferences = watch(
-    preferences,
-    () => services.viewPreferences.save(toRaw(preferences)),
-    { deep: true }
-  )
+  let pendingSave: Promise<void> | undefined
+  function savePreferences() {
+    pendingSave = services.viewPreferences.save(toRaw(preferences)) ?? pendingSave
+    return pendingSave
+  }
+  const stopPreferences = watch(preferences, savePreferences, { deep: true })
   // Filters are session-only so a forgotten filter cannot hide files on the next visit.
   const recentFilter = reactive<RecentFilter>({ favorites: false, tags: [] })
   return {
@@ -61,6 +62,7 @@ export function createOfficeContext(services: OfficeServices) {
       preferences.lastFormat[kind] = extension
       preferences.lastFolder[kind] = { spaceId: folder.spaceId, itemId: folder.itemId }
       preferences.createdCount = Math.min(preferences.createdCount + 1, 1000)
+      return savePreferences()
     },
     saveView(location: HomeLocation) {
       const id = `v${session}.${++sequence}`

@@ -47,9 +47,13 @@ function persist() {
 async function remember(extension: string, folder: FileRef) {
   const current = model.value
   const revision = navigation
-  props.context.rememberCreation(props.kind, extension, folder)
+  const created = current.state.created
+  const saved = props.context.rememberCreation(props.kind, extension, folder)
   persist()
-  if (current.state.created) await current.open(current.state.created)
+  await saved
+  if (revision !== navigation || current !== model.value || created !== current.state.created)
+    return
+  if (created) await current.open(created)
   await nextTick()
   if (revision === navigation && current === model.value) openCreated.value?.focus()
 }

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { createOfficeContext } from '../../src/app/context'
+import { fixtureServices } from '../../src/fixtures/services'
 import {
   AUTO_COMPACT_AFTER,
   compactBand,
@@ -79,6 +81,34 @@ describe('view preferences', () => {
       templateFolder: undefined,
       layout: 'grid'
     })
+  })
+  it('waits for a pending creation preference write before handing off to the editor', async () => {
+    const storage = memory()
+    const scope = { instance: 'a', user: 'alice' }
+    const ready = Promise.withResolvers<void>()
+    const locks = {
+      request(_name: string, callback: () => void) {
+        return ready.promise.then(callback)
+      }
+    }
+    const services = fixtureServices()
+    const viewPreferences = createViewPreferenceStore(scope, storage, locks)
+    const context = createOfficeContext({ ...services, viewPreferences })
+    const reloaded = createViewPreferenceStore(scope, storage, locks)
+    const reports = { spaceId: 'personal', itemId: 'reports' }
+    try {
+      const saving = context.rememberCreation('docs', 'odt', reports)
+      expect(reloaded.load().lastFolder.docs).toBeUndefined()
+      ready.resolve()
+      await saving
+      expect(reloaded.load()).toMatchObject({
+        lastFolder: { docs: reports },
+        lastFormat: { docs: 'odt' },
+        createdCount: 1
+      })
+    } finally {
+      context.dispose()
+    }
   })
   it('falls back safely for corrupt, unknown or oversized stored values', () => {
     expect(
