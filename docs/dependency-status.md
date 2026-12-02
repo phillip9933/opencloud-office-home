@@ -14,6 +14,13 @@ to check peer versions.
 
 ## Audit history
 
+On 2026-12-02, the lockfile updated [minimatch](https://github.com/advisories/GHSA-cf2h-pxjq-68xw)
+to 11.0.8, [ws](https://github.com/advisories/GHSA-37g9-w4hg-h9qr) to 8.23.0 in the federation
+DTS plugin and happy-dom, and [fast-xml-parser](https://github.com/advisories/GHSA-7cfw-w2rf-f3jc)
+to 5.12.1 in the OpenCloud web client and WebDAV. The npm Bulk Advisory API returned zero
+advisories for all 563 package and version pairs in this lockfile. Check the dependencies
+in the installed OpenCloud host separately because the host supplies its own shared SDK.
+
 On 2026-12-01, the beta 7 lockfile updated the ESLint dependency
 [cross-spawn](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) to 7.1.0 and the
 [glob](https://github.com/advisories/GHSA-qxr8-q827-836c) dependency of js-beautify and

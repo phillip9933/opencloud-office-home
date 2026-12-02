@@ -1,9 +1,12 @@
 # Reviewed transitive fixes; see docs/dependency-status.md for API checks and removal criteria.
 overrides:
   '@module-federation/dts-plugin>axios': 1.20.0
-  '@module-federation/dts-plugin>ws': 8.21.0
+  '@module-federation/dts-plugin>ws': 8.23.0
   '@module-federation/dts-plugin>adm-zip': 0.6.1
   'eslint>cross-spawn': 7.1.0
   'vue3-gettext>glob': 14.0.6
   'js-beautify>glob': 14.0.6
-  minimatch: 11.0.5
+  'happy-dom>ws': 8.23.0
+  '@opencloud-eu/web-client>fast-xml-parser': 5.12.1
+  'webdav>fast-xml-parser': 5.12.1
+  minimatch: 11.0.8
