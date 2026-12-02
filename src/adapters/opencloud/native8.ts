@@ -28,6 +28,8 @@ import { nativeAccess8 } from './access8'
 import { canonicalRootDrives8 } from './roots8'
 import { HttpStatusError } from './errors8'
 import { defaultConfiguration, type OfficeConfiguration } from '../../configuration'
+import { CREATION_TIMEOUT_MS } from '../../services/creation'
+import { waitForResult } from '../../services/cancellation'
 
 export interface NativeResource8 {
   space: SpaceResource
@@ -37,8 +39,8 @@ export interface NativeResource8 {
 export interface NativePort8 extends ReadPort8, ProviderPort8 {
   webdav: ReadPort8['webdav'] & Pick<WebDAV, 'copyFiles' | 'getPathForFileId'>
   // Host-authenticated request and native routes; no credential values enter this adapter.
-  requestNew(url: string): Promise<{ status: number }>
-  open(item: NativeResource8, mode: 'view' | 'edit'): Promise<boolean>
+  requestNew(url: string, signal: AbortSignal): Promise<{ status: number }>
+  open(item: NativeResource8, mode: 'view' | 'edit', signal: AbortSignal): Promise<boolean>
   files(item: NativeResource8, sharing: boolean): Promise<boolean>
   download(item: NativeResource8): Promise<void>
   preview(item: NativeResource8, signal: AbortSignal): Promise<string | undefined>
@@ -75,8 +77,9 @@ export function createNativeServices8(port: NativePort8, options: NativeOptions)
   const previewUrls = new Set<string>()
   const abort = new AbortController()
 
-  async function read(ref: FileRef): Promise<Result<NativeResource8>> {
+  async function read(ref: FileRef, signal = abort.signal): Promise<Result<NativeResource8>> {
     if (!session()) return fail('unauthenticated')
+    if (signal.aborted) return fail('cancelled')
     if (!opaqueSegment(ref.spaceId) || !opaqueSegment(ref.itemId)) return fail('forbiddenOrMissing')
     const space = catalog.space(ref.spaceId)
     if (!space) return fail('spaceUnavailable')
@@ -84,9 +87,10 @@ export function createNativeServices8(port: NativePort8, options: NativeOptions)
       const resource = await port.webdav.getFileInfo(
         space,
         { fileId: ref.itemId },
-        { signal: abort.signal, extraProps: ['d:creationdate'] }
+        { signal, extraProps: ['d:creationdate'] }
       )
       if (!session()) return fail('unauthenticated')
+      if (signal.aborted) return fail('cancelled')
       const result = normalizeReadMetadata(space.id, resource)
       if (!result.ok) return result
       if (refKey(result.value.ref) !== refKey(ref)) return fail('forbiddenOrMissing')
@@ -101,11 +105,13 @@ export function createNativeServices8(port: NativePort8, options: NativeOptions)
   async function confirmCreatedFile(
     input: CreationRequest,
     space: SpaceResource,
-    path: string
+    path: string,
+    signal: AbortSignal
   ): Promise<Result<FileRecord>> {
     if (!session()) return fail('unauthenticated')
-    const resource = await port.webdav.getFileInfo(space, { path }, { signal: abort.signal })
+    const resource = await port.webdav.getFileInfo(space, { path }, { signal })
     if (!session()) return fail('unauthenticated')
+    if (signal.aborted) return fail('cancelled')
     const result = normalizeReadMetadata(space.id, resource)
     if (!result.ok) return fail('timeout')
     const file = result.value
@@ -125,7 +131,7 @@ export function createNativeServices8(port: NativePort8, options: NativeOptions)
     const listing = await catalog.list({
       folder: input.destination,
       kind: 'any',
-      signal: abort.signal
+      signal
     })
     if (!session()) return fail('unauthenticated')
     if (!listing.ok) return fail('timeout')
@@ -142,12 +148,93 @@ export function createNativeServices8(port: NativePort8, options: NativeOptions)
     return result
   }
 
+  async function resolveFolderPath(
+    ref: FileRef,
+    space: SpaceResource,
+    signal: AbortSignal
+  ): Promise<Result<{ path: string; resource: Resource }>> {
+    // ID-addressed DAV hrefs do not necessarily carry a space-relative path.
+    const path: unknown = await port.webdav.getPathForFileId(ref.itemId, { signal })
+    if (
+      typeof path !== 'string' ||
+      !path.startsWith('/') ||
+      path.length > 4096 ||
+      /[\\\u0000-\u001f\u007f]/.test(path) ||
+      path.split('/').some((part) => part === '.' || part === '..')
+    )
+      return fail('forbiddenOrMissing')
+    signal.throwIfAborted()
+    const resource = await port.webdav.getFileInfo(space, { path }, { signal })
+    if (!session()) return fail('unauthenticated')
+    signal.throwIfAborted()
+    if (resource.fileId !== ref.itemId || !resource.isFolder || !nativeAccess8(resource).read)
+      return fail('forbiddenOrMissing')
+    return ok({ path, resource })
+  }
+
+  function findCreatedFile(
+    input: CreationRequest,
+    caller: AbortSignal
+  ): Promise<Result<FileRecord | null>> {
+    const deadline = AbortSignal.timeout(CREATION_TIMEOUT_MS)
+    const signal = AbortSignal.any([abort.signal, caller, deadline])
+    async function lookup(): Promise<Result<FileRecord | null>> {
+      if (signal.aborted) return fail('cancelled')
+      try {
+        const destination = input.destination
+        const folder = await read(destination, signal)
+        if (!folder.ok) return folder
+        if (folder.value.file.kind !== 'folder') return fail('forbiddenOrMissing')
+        const { space } = folder.value
+        const parent = await resolveFolderPath(destination, space, signal)
+        if (!parent.ok) return parent
+        const path = fullPath(parent.value.path, input.name)
+        let resource: Resource
+        try {
+          resource = await port.webdav.getFileInfo(space, { path }, { signal })
+        } catch (error) {
+          if (isNotFound(error)) return ok(null)
+          throw error
+        }
+        signal.throwIfAborted()
+        if (!session()) return fail('unauthenticated')
+        const result = normalizeReadMetadata(space.id, resource)
+        if (!result.ok) return result
+        const file = result.value
+        file.access = nativeAccess8(resource)
+        if (
+          file.kind !== 'file' ||
+          file.name !== input.name ||
+          file.mimeType !== input.format.mimeType ||
+          !file.access.read ||
+          (resource.parentFolderId && resource.parentFolderId !== destination.itemId)
+        )
+          return fail('forbiddenOrMissing')
+
+        // Verify the same object's current path and the selected folder without listing siblings.
+        const currentPath = await port.webdav.getPathForFileId(file.ref.itemId, { signal })
+        if (currentPath !== path) return fail('forbiddenOrMissing')
+        const currentParent = await resolveFolderPath(destination, space, signal)
+        if (!currentParent.ok) return currentParent
+        return currentParent.value.path === parent.value.path ? result : fail('forbiddenOrMissing')
+      } catch (error) {
+        return fail(signal.aborted ? 'cancelled' : catalogError(error))
+      }
+    }
+    return waitForResult(lookup(), signal).then((result) =>
+      signal.reason === deadline.reason && deadline.aborted ? fail('timeout') : result
+    )
+  }
+
   async function create(input: CreationRequest, source?: FileRef): Promise<CreationResult> {
+    const deadline = AbortSignal.timeout(CREATION_TIMEOUT_MS)
+    const signal = AbortSignal.any([abort.signal, deadline])
     let dispatched = false
     let acknowledged = false
+    let acquired = false
+    const lock = `${refKey(input.destination)}:${input.name.toLowerCase()}`
     async function execute(): Promise<Result<FileRecord>> {
       if (!session()) return fail('unauthenticated')
-      const lock = `${refKey(input.destination)}:${input.name.toLowerCase()}`
       if (pendingNames.has(lock)) return fail('conflict')
       if (
         !input.name.trim() ||
@@ -157,8 +244,9 @@ export function createNativeServices8(port: NativePort8, options: NativeOptions)
       )
         return fail('invalidName')
       pendingNames.add(lock)
+      acquired = true
       try {
-        const destination = await read(input.destination)
+        const destination = await read(input.destination, signal)
         if (!destination.ok) return destination
         if (!destination.value.file.access.createChild) return fail('forbiddenOrMissing')
         const formats = await capabilities.creationFormats(input.kind)
@@ -169,55 +257,35 @@ export function createNativeServices8(port: NativePort8, options: NativeOptions)
           )
         )
           return fail('unsupportedType')
-        // ID-addressed DAV hrefs do not necessarily carry a space-relative folder path.
-        // Resolve it through the native metadata endpoint, then verify that path still names
-        // the selected writable folder before any mutation (including a concurrent move).
-        const parentPath: unknown = await port.webdav.getPathForFileId(input.destination.itemId, {
-          signal: abort.signal
-        })
-        if (
-          typeof parentPath !== 'string' ||
-          !parentPath.startsWith('/') ||
-          parentPath.length > 4096 ||
-          /[\\\u0000-\u001f\u007f]/.test(parentPath) ||
-          parentPath.split('/').some((part) => part === '.' || part === '..')
-        )
-          return fail('forbiddenOrMissing')
-        const parent = await port.webdav.getFileInfo(
-          destination.value.space,
-          { path: parentPath },
-          { signal: abort.signal }
-        )
-        if (!session()) return fail('unauthenticated')
-        if (
-          parent.fileId !== input.destination.itemId ||
-          !parent.isFolder ||
-          !nativeAccess8(parent).createChild
-        )
-          return fail('forbiddenOrMissing')
+        const parent = await resolveFolderPath(input.destination, destination.value.space, signal)
+        if (!parent.ok) return parent
+        if (!nativeAccess8(parent.value.resource).createChild) return fail('forbiddenOrMissing')
+        const parentPath = parent.value.path
         const path = fullPath(parentPath, input.name)
         // Refuse pre-existing names; COPY additionally uses Overwrite:F. The app-provider remains
         // authoritative for a concurrent blank-name collision (verified live before release).
         try {
-          await port.webdav.getFileInfo(destination.value.space, { path }, { signal: abort.signal })
+          await port.webdav.getFileInfo(destination.value.space, { path }, { signal })
           return fail('conflict')
         } catch (error) {
           if (catalogError(error) !== 'forbiddenOrMissing' || !isNotFound(error)) throw error
         }
         if (!session()) return fail('unauthenticated')
+        signal.throwIfAborted()
         if (source) {
-          const original = await read(source)
+          const original = await read(source, signal)
           if (!original.ok) return original
           // DEV-LIMIT(DL-006): ODF template containers need native editor conversion, never rename.
           if (!canCopyTemplate(original.value.file, input.format)) return fail('unsupportedType')
           if (!session()) return fail('unauthenticated')
+          signal.throwIfAborted()
           dispatched = true
           const copied = await port.webdav.copyFiles(
             original.value.space,
             { fileId: source.itemId },
             destination.value.space,
             { parentFolderId: input.destination.itemId, name: input.name },
-            { overwrite: false }
+            { overwrite: false, signal }
           )
           if (copied.status !== 201) return fail('timeout')
         } else {
@@ -233,20 +301,21 @@ export function createNativeServices8(port: NativePort8, options: NativeOptions)
           endpoint.searchParams.set('parent_container_id', input.destination.itemId)
           endpoint.searchParams.set('filename', input.name)
           dispatched = true
-          const response = await port.requestNew(endpoint.href)
+          const response = await port.requestNew(endpoint.href, signal)
           if (response.status !== 200) throw new HttpStatusError(response.status)
         }
         acknowledged = true
-        return await confirmCreatedFile(input, destination.value.space, path)
+        signal.throwIfAborted()
+        return await confirmCreatedFile(input, destination.value.space, path, signal)
       } catch (error) {
         return fail(
           acknowledged ? 'timeout' : dispatched ? mutationError(error) : catalogError(error)
         )
-      } finally {
-        pendingNames.delete(lock)
       }
     }
-    const result = await execute()
+    const completed = await waitForResult(execute(), signal)
+    if (acquired) pendingNames.delete(lock)
+    const result = deadline.aborted ? fail('timeout') : completed
     if (result.ok) return result
     return {
       ...result,
@@ -274,7 +343,8 @@ export function createNativeServices8(port: NativePort8, options: NativeOptions)
     viewPreferences: createViewPreferenceStore(options, options.storage),
     creation: {
       blank: (input) => create(input),
-      fromTemplate: (input) => create(input, input.template.source)
+      fromTemplate: (input) => create(input, input.template.source),
+      find: findCreatedFile
     },
     templates(kind, selectedFolder, signal) {
       const folder = selectedFolder ?? configuration.templateFolder
@@ -284,15 +354,18 @@ export function createNativeServices8(port: NativePort8, options: NativeOptions)
     },
     editor: {
       async open(input) {
-        const item = await read(input.file)
+        const signal = input.signal ? AbortSignal.any([abort.signal, input.signal]) : abort.signal
+        const item = await waitForResult(read(input.file, signal), signal)
         if (!item.ok) return item
         if (input.mode === 'edit' && !item.value.file.access.write)
           return fail('forbiddenOrMissing')
         try {
           if (!session()) return fail('unauthenticated')
-          const accepted = await port.open(item.value, input.mode)
+          if (signal.aborted) return fail('cancelled')
+          const accepted = await port.open(item.value, input.mode, signal)
           if (!session()) return fail('unauthenticated')
-          return accepted ? ok({ status: 'launchAccepted' }) : fail('editorUnavailable')
+          if (accepted) return ok({ status: 'launchAccepted' })
+          return fail(signal.aborted ? 'cancelled' : 'editorUnavailable')
         } catch (error) {
           return fail(catalogError(error))
         }

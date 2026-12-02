@@ -1,8 +1,9 @@
-import { shallowRef, ref, watch, onScopeDispose } from 'vue'
+import { shallowRef, ref, watch, onScopeDispose, unref } from 'vue'
 import {
   useAppProviderService,
   useExtensionRegistry,
   markVaultStatus,
+  getVaultClaim,
   useAbility,
   useAuthStore,
   useCapabilityStore,
@@ -20,6 +21,7 @@ import { boundedFolderList8 } from './folderDav8'
 import { createNativeServices8 } from './native8'
 import { openNativeEditor8 } from './editorRoute8'
 import { parseConfiguration } from '../../configuration'
+import { HttpStatusError } from './errors8'
 
 /** Bind only to the host's public composables. The app never copies or persists auth tokens. */
 export function useNativeOffice8(applicationConfig: unknown) {
@@ -84,6 +86,24 @@ export function useNativeOffice8(applicationConfig: unknown) {
           markSearchVault: (space, resource) => markVaultStatus(extensions, space, [resource]),
           webdav: {
             ...client.webdav,
+            async getFileInfo(space, target, options) {
+              const hasVault = extensions.extensions.some((group) =>
+                unref(group).some((extension) => extension.type === 'vault')
+              )
+              if (hasVault) {
+                const path = target?.fileId
+                  ? await client.webdav.getPathForFileId(target.fileId, options)
+                  : (target?.path ?? '/')
+                options?.signal?.throwIfAborted()
+                if (!path?.startsWith('/') || getVaultClaim(extensions, space, path))
+                  throw new HttpStatusError(403)
+                const resource = await client.webdav.getFileInfo(space, { path }, options)
+                if (target?.fileId && resource.fileId !== target.fileId)
+                  throw new HttpStatusError(403)
+                return resource
+              }
+              return client.webdav.getFileInfo(space, target, options)
+            },
             async listFiles(space, target, options) {
               const page = await listFolder(space, target, options)
               markVaultStatus(extensions, space, [page.resource, ...(page.children ?? [])])
@@ -92,8 +112,8 @@ export function useNativeOffice8(applicationConfig: unknown) {
           },
           appProviders: providers,
           capabilities,
-          requestNew: (url) => client.httpAuthenticated.post(url),
-          open: (item, mode) => openNativeEditor8(actions, router, item, mode),
+          requestNew: (url, signal) => client.httpAuthenticated.post(url, undefined, { signal }),
+          open: (item, mode, signal) => openNativeEditor8(actions, router, item, mode, signal),
           async files({ resource }, sharing) {
             const route = getParentFolderLink(resource)
             if (!route.name || !router.hasRoute(route.name)) return false

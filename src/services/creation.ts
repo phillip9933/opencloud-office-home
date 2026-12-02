@@ -14,6 +14,9 @@ import {
 } from '../contracts/office'
 import { officeApps } from '../app/registry'
 import { attempt } from './errors'
+import { waitForResult } from './cancellation'
+
+export const CREATION_TIMEOUT_MS = 30_000
 
 function creationRequest(
   kind: OfficeKind,
@@ -62,10 +65,18 @@ export async function createOfficeFile(
   const request = creationRequest(kind, destination, name, extension, formats)
   if (!request.ok) return request
   const input = request.value
+  const signal = AbortSignal.timeout(CREATION_TIMEOUT_MS)
   const [resolved, capabilities] = await Promise.all([
-    attempt(() => services.catalog.resolve(destination)),
-    attempt(() => services.capabilities.creationFormats(kind))
+    waitForResult(
+      attempt(() => services.catalog.resolve(destination, signal)),
+      signal
+    ),
+    waitForResult(
+      attempt(() => services.capabilities.creationFormats(kind)),
+      signal
+    )
   ])
+  if (signal.aborted) return fail('timeout')
   if (!resolved.ok) return resolved
   if (resolved.value.kind !== 'folder' || !resolved.value.access.createChild)
     return fail('forbiddenOrMissing')
@@ -77,7 +88,11 @@ export async function createOfficeFile(
   )
     return fail('unsupportedType')
   if (template) {
-    const source = await attempt(() => services.catalog.resolve(template.source))
+    const source = await waitForResult(
+      attempt(() => services.catalog.resolve(template.source, signal)),
+      signal
+    )
+    if (signal.aborted) return fail('timeout')
     if (!source.ok) return source
     if (
       !source.value.access.read ||
@@ -108,6 +123,8 @@ export async function findCreation(
   input: CreationRequest,
   signal: AbortSignal
 ): Promise<Result<FileRecord | null>> {
+  if (signal.aborted) return fail('cancelled')
+  if (services.creation.find) return attempt(() => services.creation.find!(input, signal))
   const listing = await attempt(() =>
     services.catalog.list({ folder: input.destination, kind: input.kind, signal })
   )

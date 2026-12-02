@@ -149,15 +149,15 @@ export function createHomeModel(
       return
     }
     const gallery = loadTemplates(signal)
-    const space = state.spaces.find((s) => s.id === location.spaceId) ?? state.spaces[0]
-    if (location.spaceId && !state.spaces.some((s) => s.id === location.spaceId)) {
-      state.error = errorText.spaceUnavailable
-      state.loading = false
-      return gallery
-    }
+    const recent = refreshRecent()
+    const space = location.spaceId
+      ? state.spaces.find((s) => s.id === location.spaceId)
+      : state.spaces[0]
     if (!space) {
+      if (location.spaceId) state.error = errorText.spaceUnavailable
       state.loading = false
-      return gallery
+      await Promise.all([gallery, recent])
+      return
     }
     if (space.id !== location.spaceId)
       state.location = {
@@ -168,7 +168,6 @@ export function createHomeModel(
     const folder = state.location.folder ?? space.root
     state.location.folder = { ...folder }
     const destination = attempt(() => services.catalog.resolve(folder, signal))
-    const recent = refreshRecent()
     const resolved = await destination
     if (current()) {
       state.destinationWritable =
@@ -201,34 +200,41 @@ export function createHomeModel(
   }
 
   async function open(file: FileRecord, readOnly = false) {
-    if (state.opening || state.mutation || file.kind !== 'file') return
+    if (!active || state.opening || state.mutation || file.kind !== 'file') return
     state.opening = true
     state.notice = ''
-    const request = generation
-    const resolved = await attempt(() => services.catalog.resolve(file.ref, abort.signal))
-    if (!resolved.ok || !resolved.value.access.read) {
-      // Transient transport or adapter failures do not prove a file was deleted or revoked.
-      if (resolved.ok || resolved.error === 'forbiddenOrMissing') {
-        state.recent = state.recent.filter((r) => refKey(r.file.ref) !== refKey(file.ref))
-        await services.recents.remove(file.ref)
-      } else if (resolved.error === 'unauthenticated') {
-        state.recent = []
+    const signal = abort.signal
+    try {
+      const resolved = await attempt(() => services.catalog.resolve(file.ref, signal))
+      if (signal.aborted) return
+      if (!resolved.ok || !resolved.value.access.read) {
+        // Transient transport or adapter failures do not prove a file was deleted or revoked.
+        if (resolved.ok || resolved.error === 'forbiddenOrMissing') {
+          state.recent = state.recent.filter((r) => refKey(r.file.ref) !== refKey(file.ref))
+          await services.recents.remove(file.ref)
+        } else if (resolved.error === 'unauthenticated') {
+          state.recent = []
+        }
+        if (!signal.aborted)
+          state.notice = errorText[resolved.ok ? 'forbiddenOrMissing' : resolved.error]
+        return
       }
-      state.notice = errorText[resolved.ok ? 'forbiddenOrMissing' : resolved.error]
-    } else if (active && request === generation) {
       const launched = await attempt(() =>
         services.editor.open({
           file: resolved.value.ref,
-          mode: resolved.value.access.write && !readOnly ? 'edit' : 'view'
+          mode: resolved.value.access.write && !readOnly ? 'edit' : 'view',
+          signal
         })
       )
-      if (launched.ok) {
-        await services.recents.record(resolved.value.ref, kind)
-        state.notice =
-          launched.value.message ?? 'Open request accepted. Save status belongs to the editor.'
-      } else state.notice = errorText[launched.error]
+      // A successful editor navigation unmounts this view, but still belongs in Recent.
+      if (launched.ok && !disposed) await services.recents.record(resolved.value.ref, kind)
+      if (!signal.aborted)
+        state.notice = launched.ok
+          ? (launched.value.message ?? 'Open request accepted. Save status belongs to the editor.')
+          : errorText[launched.error]
+    } finally {
+      state.opening = false
     }
-    state.opening = false
   }
 
   async function create(name: string, extension: string, template?: Template, target?: FileRef) {
@@ -256,7 +262,9 @@ export function createHomeModel(
       state.uncertain = !!pendingCreation
       state.notice = state.uncertain
         ? 'Creation may have completed. Use Check destination or inspect the folder in Files. Do not submit again.'
-        : errorText[result.error]
+        : result.error === 'timeout'
+          ? 'The request timed out before submission. Try creating the file again.'
+          : errorText[result.error]
     }
     state.mutation = false
   }

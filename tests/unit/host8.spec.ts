@@ -1,17 +1,29 @@
 import { effectScope } from 'vue'
 import { expect, it, vi } from 'vitest'
 
-const hostPolicy = vi.hoisted(() => ({ favorites: true }))
+const hostPolicy = vi.hoisted(() => ({
+  favorites: true,
+  vault: false,
+  drives: vi.fn(),
+  getFileInfo: vi.fn(),
+  getPathForFileId: vi.fn(),
+  getVaultClaim: vi.fn(),
+  requestNew: vi.fn()
+}))
 vi.mock('@opencloud-eu/web-pkg', () => ({
-  useExtensionRegistry: () => ({}),
+  useExtensionRegistry: () => ({
+    extensions: hostPolicy.vault ? [[{ type: 'vault' }]] : []
+  }),
+  getVaultClaim: hostPolicy.getVaultClaim,
   markVaultStatus: vi.fn(),
   useAbility: () => ({
     can: (action: string, subject: string) =>
       action === 'read' && subject === 'Favorite' && hostPolicy.favorites
   }),
   useClientService: () => ({
-    graphAuthenticated: { drives: {}, tags: {}, activities: {} },
-    webdav: {}
+    graphAuthenticated: { drives: { listMyDrives: hostPolicy.drives }, tags: {}, activities: {} },
+    webdav: { getFileInfo: hostPolicy.getFileInfo, getPathForFileId: hostPolicy.getPathForFileId },
+    httpAuthenticated: { post: hostPolicy.requestNew }
   }),
   useConfigStore: () => ({ serverUrl: 'https://cloud.example' }),
   useAuthStore: () => ({ userContextReady: true }),
@@ -63,4 +75,46 @@ it('fails closed on obsolete shared-file configuration instead of silently ignor
   expect(context.value).toBeUndefined()
   expect(status.value).toContain('config.json')
   scope.stop()
+})
+
+it('rejects a remembered folder now inside a vault using its canonical path', async () => {
+  hostPolicy.vault = true
+  const root = { fileId: 'root', name: 'Personal', path: '/', isFolder: true }
+  hostPolicy.drives.mockResolvedValue([{ id: 'space', name: 'Personal', driveType: 'personal' }])
+  hostPolicy.getFileInfo.mockResolvedValue(root)
+  hostPolicy.getPathForFileId.mockResolvedValue('/Vault/Remembered')
+  hostPolicy.getVaultClaim.mockImplementation((_extensions, _space, path: string) =>
+    path.startsWith('/Vault/') ? { vaultRoot: '/Vault' } : null
+  )
+  const scope = effectScope()
+  try {
+    const { context } = scope.run(() => useNativeOffice8({}))!
+    const services = context.value!.services
+    await expect(services.catalog.listSpaces(new AbortController().signal)).resolves.toMatchObject({
+      ok: true
+    })
+    hostPolicy.getFileInfo.mockClear()
+    const destination = { spaceId: 'space', itemId: 'remembered' }
+    await expect(services.catalog.resolve(destination)).resolves.toEqual({
+      ok: false,
+      error: 'forbiddenOrMissing'
+    })
+    await expect(
+      services.creation.blank({
+        kind: 'docs',
+        destination,
+        format: { extension: 'odt', mimeType: 'application/vnd.oasis.opendocument.text' },
+        name: 'New.odt'
+      })
+    ).resolves.toMatchObject({ ok: false, outcome: 'notSubmitted' })
+    expect(hostPolicy.getFileInfo).not.toHaveBeenCalled()
+    expect(hostPolicy.requestNew).not.toHaveBeenCalled()
+  } finally {
+    scope.stop()
+    hostPolicy.vault = false
+    hostPolicy.drives.mockReset()
+    hostPolicy.getFileInfo.mockReset()
+    hostPolicy.getPathForFileId.mockReset()
+    hostPolicy.getVaultClaim.mockReset()
+  }
 })

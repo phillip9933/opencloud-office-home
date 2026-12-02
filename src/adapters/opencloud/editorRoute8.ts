@@ -6,12 +6,13 @@ export async function openNativeEditor8(
   actions: Pick<ReturnType<typeof useFileActions>, 'getAllOpenWithActions'>,
   router: Pick<ReturnType<typeof useRouter>, 'push'>,
   item: NativeResource8,
-  mode: 'view' | 'edit'
+  mode: 'view' | 'edit',
+  signal?: AbortSignal
 ): Promise<boolean> {
   const options = { space: item.space, resources: [item.resource] }
   const action = actions.getAllOpenWithActions(options).find((candidate) => candidate.route)
   const route = action?.route?.(options)
-  if (!route || typeof route === 'string') return false
+  if (signal?.aborted || !route || typeof route === 'string') return false
   const external = action!.name.startsWith('editor-external-')
   // The generic native-app contract does not promise a forced read-only session for an
   // otherwise writable file. Do not silently turn the explicit read-only action into editing.

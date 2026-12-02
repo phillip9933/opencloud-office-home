@@ -209,6 +209,8 @@ describe('native SDK integration boundaries', () => {
     })
     router.push.mockClear()
     expect(await openNativeEditor8(actions, router, item, 'view')).toBe(false)
+    const cancelled = AbortSignal.abort()
+    expect(await openNativeEditor8(actions, router, item, 'edit', cancelled)).toBe(false)
     expect(router.push).not.toHaveBeenCalled()
     const external = {
       getAllOpenWithActions: () =>
@@ -343,7 +345,10 @@ describe('native SDK integration boundaries', () => {
       format
     }
     expect((await t.native.services.creation.fromTemplate({ ...input, template })).ok).toBe(true)
-    expect(t.port.webdav.copyFiles.mock.calls[0]![4]).toEqual({ overwrite: false })
+    expect(t.port.webdav.copyFiles.mock.calls[0]![4]).toEqual({
+      overwrite: false,
+      signal: expect.any(AbortSignal)
+    })
     t.setCreated(false)
     const original = t.port.webdav.getFileInfo.getMockImplementation()!
     t.port.webdav.getFileInfo.mockImplementation((space, ref, options) =>
@@ -525,4 +530,90 @@ it('keeps healthy roots available when one project root cannot be read', async (
   })
   expect((await t.native.services.catalog.resolve(rootRef)).ok).toBe(true)
   t.native.dispose()
+})
+
+it.each([false, true])('bounds a stalled native create (dispatched: %s)', async (dispatched) => {
+  const t = setup()
+  await t.init()
+  const deadline = new AbortController()
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+  try {
+    const stall = () => new Promise<never>(() => {})
+    if (dispatched) t.port.requestNew.mockImplementation(stall)
+    else t.port.webdav.getFileInfo.mockImplementationOnce(stall)
+    const pending = t.native.services.creation.blank(input)
+    if (dispatched) await vi.waitFor(() => expect(t.port.requestNew).toHaveBeenCalledOnce())
+    deadline.abort(new DOMException('Deadline reached', 'TimeoutError'))
+    await expect(pending).resolves.toEqual({
+      ok: false,
+      error: 'timeout',
+      outcome: dispatched ? 'uncertain' : 'notSubmitted'
+    })
+    expect(t.port.requestNew).toHaveBeenCalledTimes(dispatched ? 1 : 0)
+    if (dispatched) expect(t.port.requestNew.mock.calls[0]![1].aborted).toBe(true)
+    else {
+      timeout.mockRestore()
+      await expect(t.native.services.creation.blank(input)).resolves.toMatchObject({ ok: true })
+      expect(t.port.requestNew).toHaveBeenCalledOnce()
+    }
+  } finally {
+    timeout.mockRestore()
+  }
+})
+
+it.each(['/New.odt', '/Moved/New.odt'])(
+  'uses targeted recovery and revalidates the current path %s',
+  async (path) => {
+    const t = setup()
+    await t.init()
+    t.setCreated(true)
+    t.port.webdav.getPathForFileId.mockImplementation((id) =>
+      Promise.resolve(id === 'root' ? '/' : path)
+    )
+    const outcome = await t.native.services.creation.find!(input, new AbortController().signal)
+    if (path === '/New.odt')
+      expect(outcome).toMatchObject({ ok: true, value: { ref: { itemId: 'new' } } })
+    else expect(outcome).toEqual({ ok: false, error: 'forbiddenOrMissing' })
+    expect(t.port.webdav.listFiles).not.toHaveBeenCalled()
+    expect(t.port.requestNew).not.toHaveBeenCalled()
+  }
+)
+
+it('drops an editor request that loses its caller while native metadata is pending', async () => {
+  const t = setup()
+  await t.init()
+  const route = new AbortController()
+  let finish!: (resource: Resource) => void
+  t.port.webdav.getFileInfo.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      })
+  )
+  const pending = t.native.services.editor.open({
+    file: { spaceId: 'space', itemId: 'file' },
+    mode: 'edit',
+    signal: route.signal
+  })
+  route.abort()
+  finish(file())
+  await expect(pending).resolves.toEqual({ ok: false, error: 'cancelled' })
+  expect(t.port.open).not.toHaveBeenCalled()
+})
+
+it('keeps accepted editor navigation when it changes the active route', async () => {
+  const t = setup()
+  await t.init()
+  const route = new AbortController()
+  t.port.open.mockImplementation(() => {
+    route.abort()
+    return Promise.resolve(true)
+  })
+  await expect(
+    t.native.services.editor.open({
+      file: { spaceId: 'space', itemId: 'file' },
+      mode: 'edit',
+      signal: route.signal
+    })
+  ).resolves.toEqual({ ok: true, value: { status: 'launchAccepted' } })
 })

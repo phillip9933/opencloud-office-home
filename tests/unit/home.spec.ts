@@ -56,10 +56,32 @@ describe('home workflow', () => {
     expect(home.state.templateError).toBe('')
   })
   it('refuses an unavailable selected space without falling back to personal files', async () => {
-    const home = createHomeModel(services, 'docs')
+    const home = createHomeModel(fixtureServices({ seedHistory: true }), 'docs')
     await home.load({ ...defaultLocation('docs'), spaceId: 'revoked-space' })
     expect(home.state.error).toContain('space could not be verified')
     expect(home.state.destinationWritable).toBe(false)
+    expect(home.state.recent.map(({ file }) => file.name)).toContain('Team handbook.docx')
+  })
+  it('cancels a pending editor lookup when the page is left', async () => {
+    const home = createHomeModel(services, 'docs')
+    const file = await services.catalog.resolve({ spaceId: 'fixture-personal', itemId: 'docs' })
+    if (!file.ok) throw new Error('Expected the sample document')
+    const started = deferred<AbortSignal | undefined>()
+    const pending = deferred<Awaited<ReturnType<OfficeServices['editor']['open']>>>()
+    vi.spyOn(services.editor, 'open').mockImplementation(({ signal }) => {
+      started.resolve(signal)
+      return pending.promise
+    })
+    await home.load(defaultLocation('docs'))
+    const opening = home.open(file.value)
+    const signal = await started.promise
+    home.deactivate()
+    expect(signal?.aborted).toBe(true)
+    pending.resolve(fail('cancelled'))
+    await opening
+    expect(home.state.notice).toBe('')
+    expect(home.state.opening).toBe(false)
+    home.dispose()
   })
   it('does not expose a fake live integration', async () => {
     vi.spyOn(services.catalog, 'listSpaces').mockResolvedValue(fail('editorUnavailable'))

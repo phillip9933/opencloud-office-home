@@ -131,6 +131,7 @@ export type CreationResult =
 export interface FileCreation {
   blank(input: CreationRequest): Promise<CreationResult>
   fromTemplate(input: CreationRequest & { template: Template }): Promise<CreationResult>
+  find?(input: CreationRequest, signal: AbortSignal): Promise<Result<FileRecord | null>>
 }
 export interface OfficeCapabilities {
   creationFormats(kind: OfficeKind): Promise<Result<Format[]>>
@@ -147,6 +148,7 @@ export interface EditorGateway {
   open(input: {
     file: FileRef
     mode: 'view' | 'edit'
+    signal?: AbortSignal
   }): Promise<Result<{ status: 'launchAccepted'; message?: string }>>
 }
 export interface RecentRef {
