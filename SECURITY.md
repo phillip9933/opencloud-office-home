@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Office Home is in beta. Security reports for the latest beta and current `main` branch are welcome.
+Security reports for the latest release and current `main` branch are welcome.
 No guaranteed security response time is offered. The tested
 OpenCloud baseline and outstanding dependency findings are documented in
 [compatibility](docs/compatibility.md) and [dependency status](docs/dependency-status.md).

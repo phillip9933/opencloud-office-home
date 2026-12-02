@@ -1,6 +1,6 @@
 # Compatibility and limitations
 
-Office Home is available as a beta. It runs as a static OpenCloud Web app using the host's files,
+Office Home runs as a static OpenCloud Web app using the host's files,
 permissions and configured editor. No additional backend or container is required.
 
 ## Beta 6 verification
@@ -79,5 +79,5 @@ name. This installation had no editor integration. The beta 3 checks above cover
 The standalone development preview uses sample data; the installed native app uses real OpenCloud
 files.
 
-Download an installable beta from [Releases](https://github.com/phillip9933/opencloud-office-home/releases)
+Download an installable version from [Releases](https://github.com/phillip9933/opencloud-office-home/releases)
 or build from source with `pnpm build`. See [installation](installation.md).

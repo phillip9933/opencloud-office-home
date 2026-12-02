@@ -2,7 +2,7 @@
 
 Find, create and open documents, spreadsheets, presentations and drawings inside OpenCloud.
 
-<a href="https://github.com/phillip9933/opencloud-office-home/releases"><img src="docs/badges/github-releases.svg" alt="Download Office Home beta releases from GitHub" height="40"></a>
+<a href="https://github.com/phillip9933/opencloud-office-home/releases"><img src="docs/badges/github-releases.svg" alt="Download Office Home from GitHub Releases" height="40"></a>
 
 **Support:** [Buy me a coffee](https://buymeacoffee.com/phillip9933) · [GitHub Sponsors](https://github.com/sponsors/phillip9933)
 
