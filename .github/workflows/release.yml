@@ -1,7 +1,7 @@
-name: Release beta
+name: Release
 on:
   push:
-    tags: ['v*-beta.*']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+']
 permissions:
   contents: read
 concurrency:
@@ -27,6 +27,7 @@ jobs:
         with:
           run_install: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm audit
       - run: pnpm check
       - run: pnpm test:e2e
       - run: pnpm package:release
@@ -37,7 +38,7 @@ jobs:
           GIT_CONFIG_VALUE_0: ${{ github.workspace }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: beta-release
+          name: office-home-release
           path: |
             release/*.zip
             release/SHA256SUMS
@@ -53,16 +54,22 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: beta-release
+          name: office-home-release
           path: release
-      - name: Publish beta
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         working-directory: release
+        shell: bash
         run: |
+          release_flags=()
+          case "$RELEASE_TAG" in
+            v*-beta.*) release_flags+=(--prerelease --latest=false) ;;
+            *) release_flags+=(--latest) ;;
+          esac
           sha256sum --check SHA256SUMS
           gh release create "$RELEASE_TAG" "./office-home-${RELEASE_TAG#v}.zip" SHA256SUMS \
-            --verify-tag --prerelease --latest=false \
+            --verify-tag "${release_flags[@]}" \
             --title "Office Home $RELEASE_TAG" --notes-file RELEASE_NOTES.md

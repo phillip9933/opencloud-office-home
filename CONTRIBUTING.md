@@ -51,7 +51,8 @@ See [compatibility](docs/compatibility.md) and
 [dependency status](docs/dependency-status.md) for outstanding limitations.
 
 Versions come from `package.json` and appear in the app manifest and sidebar. Beta tags use
-`vX.Y.Z-beta.N`; the tag workflow validates, builds and publishes a GitHub prerelease.
+`vX.Y.Z-beta.N` for a prerelease or `vX.Y.Z` for a stable release. The tag workflow
+checks dependencies, validates and builds the package, and publishes it on GitHub.
 Before 1.0, configuration and host compatibility may change between versions; check release notes.
 
 Keep preview fixtures out of the native app and reuse OpenCloud's account, storage, permission
