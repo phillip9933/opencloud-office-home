@@ -14,6 +14,9 @@ interface StoragePort {
   getItem(key: string): string | null
   setItem(key: string, value: string): void
 }
+interface LockPort {
+  request(name: string, callback: () => void): Promise<void>
+}
 
 // Bounds keep a corrupt or hostile stored value from growing without limit.
 const MAX_PINS = 24
@@ -83,31 +86,78 @@ export function parseViewPreferences(raw: unknown): ViewPreferences {
   return result
 }
 
+function mergeChanges(current: ViewPreferences, before: ViewPreferences, after: ViewPreferences) {
+  const changed = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b)
+  const fields = [
+    'lastKind',
+    'columns',
+    'templateFolder',
+    'sort',
+    'layout',
+    'fileView',
+    'band'
+  ] as const
+  for (const field of fields) {
+    if (changed(before[field], after[field])) Object.assign(current, { [field]: after[field] })
+  }
+  for (const field of ['pinned', 'lastFormat', 'lastFolder'] as const) {
+    for (const kind of officeKinds) {
+      if (changed(before[field][kind], after[field][kind]))
+        Object.assign(current[field], { [kind]: after[field][kind] })
+    }
+  }
+  // Other tabs can create files too. Apply this view's increase to the shared count.
+  const created = Math.max(0, after.createdCount - before.createdCount)
+  current.createdCount = Math.min(MAX_COUNT, current.createdCount + created)
+  return current
+}
+
 /**
  * Per-instance, per-user view choices. Nothing here describes file contents or grants access;
  * pinned IDs only reorder templates the user can already see.
  */
 export function createViewPreferenceStore(
   scope: { instance: string; user: string },
-  storage?: StoragePort
+  storage?: StoragePort,
+  locks: LockPort | undefined = globalThis.navigator?.locks
 ) {
   if (!scope.instance || !scope.user) throw new Error('Authenticated preference scope required')
   const key = JSON.stringify(['office-view', 1, scope.instance, scope.user])
+  let baseline = defaultViewPreferences()
+  function read(): ViewPreferences {
+    const serialized = storage?.getItem(key)
+    try {
+      return parseViewPreferences(JSON.parse(serialized ?? 'null'))
+    } catch {
+      return defaultViewPreferences()
+    }
+  }
   return {
     load(): ViewPreferences {
       try {
-        return parseViewPreferences(JSON.parse(storage?.getItem(key) ?? 'null'))
+        baseline = read()
       } catch {
-        /* Browser storage can be denied or corrupt. Use defaults. */
-        return defaultViewPreferences()
+        baseline = defaultViewPreferences()
       }
+      return structuredClone(baseline)
     },
     save(preferences: ViewPreferences) {
-      try {
-        storage?.setItem(key, JSON.stringify(parseViewPreferences(preferences)))
-      } catch {
-        /* Session-only when storage is unavailable. */
+      if (!storage) return
+      const before = baseline
+      const after = parseViewPreferences(preferences)
+      baseline = after
+      if (JSON.stringify(before) === JSON.stringify(after)) return
+      function saveChanges() {
+        try {
+          const current = mergeChanges(read(), before, after)
+          storage?.setItem(key, JSON.stringify(current))
+        } catch {
+          /* Session-only when storage is unavailable. */
+        }
       }
+      // The lock serializes the read/merge/write across tabs when supported.
+      if (locks) return locks.request(key, saveChanges).catch(() => {})
+      saveChanges()
     }
   }
 }

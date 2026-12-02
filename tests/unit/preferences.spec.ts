@@ -38,6 +38,48 @@ describe('view preferences', () => {
       defaultViewPreferences()
     )
   })
+  it('merges preference changes and creation counts from stale tabs', async () => {
+    const storage = memory()
+    const scope = { instance: 'a', user: 'alice' }
+    let queue = Promise.resolve()
+    const locks = {
+      request(_name: string, callback: () => void) {
+        queue = queue.then(callback)
+        return queue
+      }
+    }
+    const firstTab = createViewPreferenceStore(scope, storage, locks)
+    const secondTab = createViewPreferenceStore(scope, storage, locks)
+    const first = firstTab.load()
+    const second = secondTab.load()
+
+    first.templateFolder = { spaceId: 'templates', itemId: 'new-folder' }
+    first.lastFolder.docs = { spaceId: 'docs-space', itemId: 'docs-folder' }
+    first.pinned.docs = ['document-template']
+    first.createdCount++
+    second.sort = 'name'
+    second.lastFolder.draw = { spaceId: 'draw-space', itemId: 'draw-folder' }
+    second.pinned.draw = ['drawing-template']
+    second.createdCount++
+    await Promise.all([firstTab.save(first), secondTab.save(second)])
+
+    const reloadedTab = createViewPreferenceStore(scope, storage, locks)
+    const merged = reloadedTab.load()
+    expect(merged.templateFolder).toEqual(first.templateFolder)
+    expect(merged.sort).toBe('name')
+    expect(merged.lastFolder).toEqual({ ...first.lastFolder, ...second.lastFolder })
+    expect(merged.pinned).toMatchObject({ docs: first.pinned.docs, draw: second.pinned.draw })
+    expect(merged.createdCount).toBe(2)
+
+    delete first.templateFolder
+    second.layout = 'grid'
+    await Promise.all([firstTab.save(first), secondTab.save(second)])
+    expect(reloadedTab.load()).toEqual({
+      ...merged,
+      templateFolder: undefined,
+      layout: 'grid'
+    })
+  })
   it('falls back safely for corrupt, unknown or oversized stored values', () => {
     expect(
       parseViewPreferences({

@@ -31,3 +31,28 @@ it('closes on outside click and aborts lookup on unmount without restoring stale
   finish(ok(['After unmount']))
   await flushPromises()
 })
+
+it('keeps keyboard focus outside the filter when tags finish loading', async () => {
+  const services = fixtureServices()
+  const pending = Promise.withResolvers<Result<string[]>>()
+  vi.spyOn(services.catalog, 'listTags').mockReturnValue(pending.promise)
+  const wrapper = mount(TagFilter, {
+    attachTo: document.body,
+    props: { catalog: services.catalog, filter: { favorites: false, tags: [] } }
+  })
+  const sort = document.createElement('select')
+  document.body.append(sort)
+  try {
+    const toggle = wrapper.get('button')
+    toggle.element.focus()
+    await toggle.trigger('click')
+    sort.focus()
+    pending.resolve(ok(['Budget']))
+    await flushPromises()
+    expect(wrapper.text()).toContain('Budget')
+    expect(document.activeElement).toBe(sort)
+  } finally {
+    wrapper.unmount()
+    sort.remove()
+  }
+})

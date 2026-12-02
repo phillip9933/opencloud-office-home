@@ -31,7 +31,8 @@ async function show() {
   if (result.ok) tags.value = [...new Set([...result.value, ...props.filter.tags])].sort()
   else error.value = errorText[result.error]
   await nextTick()
-  panel.value?.querySelector<HTMLElement>('input, button')?.focus()
+  if (!controller.signal.aborted && document.activeElement === toggle.value)
+    panel.value?.querySelector<HTMLElement>('input, button')?.focus()
 }
 function outside(event: MouseEvent) {
   if (!root.value?.contains(event.target as Node)) close(false)

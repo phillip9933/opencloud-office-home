@@ -34,5 +34,5 @@ export interface ViewPreferences {
 }
 export interface ViewPreferenceStore {
   load(): ViewPreferences
-  save(preferences: ViewPreferences): void
+  save(preferences: ViewPreferences): void | Promise<void>
 }
